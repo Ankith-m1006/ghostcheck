@@ -672,3 +672,42 @@ def test_uv_tool_non_install_subcommands_yield_nothing(cmd):
 ])
 def test_uv_tool_review_cases(cmd, expected):
     assert names(parse_pip_command(cmd)) == expected
+
+
+# Qodo PR review of #63 (round 1). -e/--editable are booleans for uv tool: a package name after them is not an
+# unread source, but a local path still is (fail closed).
+@pytest.mark.parametrize("text,expected", [
+    ("uv tool install -e requests", []),
+    ("uv tool install --editable requests", []),
+    ("uv tool install -e ./mytool", [("./mytool", "editable")]),
+    ("uv tool install --editable --force ./mytool", [("./mytool", "editable")]),
+    ("uv tool install --with-editable ./plugin ruff", [("./plugin", "editable")]),
+])
+def test_uv_tool_editable_is_a_boolean(text, expected):
+    assert unread_install_sources_with_kind(text) == expected
+
+
+# Qodo PR review of #63: --excludes and -b/--build-constraints files are not read either, so they are reported.
+@pytest.mark.parametrize("text,expected", [
+    ("uv tool install --excludes excl.txt ruff", [("excl.txt", "file")]),
+    ("uv tool install --excludes=excl.txt ruff", [("excl.txt", "file")]),
+    ("uv tool install -b bcons.txt ruff", [("bcons.txt", "file")]),
+    ("uv tool install -bbcons.txt ruff", [("bcons.txt", "file")]),
+    ("uv tool install --build-constraints bcons.txt ruff", [("bcons.txt", "file")]),
+    ("uv tool install --build-constraints=bcons.txt ruff", [("bcons.txt", "file")]),
+])
+def test_uv_tool_excludes_and_build_constraints_are_unread_sources(text, expected):
+    assert unread_install_sources_with_kind(text) == expected
+
+
+# Qodo PR review of #63: a value attached to a short option (`-Ckey=value`, `-wpkg`, `-Ppkg`).
+@pytest.mark.parametrize("cmd,expected", [
+    ("uv tool install -Ckey=value ghost-tool", ["ghost-tool"]),
+    ("uv tool install -C=key=value ghost-tool", ["ghost-tool"]),
+    ("uv tool install -wghost-plugin ruff", ["ghost-plugin", "ruff"]),
+    ("uv tool install -wa-plugin,b-plugin ruff", ["a-plugin", "b-plugin", "ruff"]),
+    ("uv tool install -Pghost-plugin ruff", ["ghost-plugin", "ruff"]),
+    ("uv tool install -pthree ghost-tool", ["ghost-tool"]),
+])
+def test_uv_tool_attached_short_option_values(cmd, expected):
+    assert names(parse_pip_command(cmd)) == expected

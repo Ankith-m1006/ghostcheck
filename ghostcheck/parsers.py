@@ -111,6 +111,8 @@ _UV_TOOL_VALUE_FLAGS = {"--with-requirements", "--with-editable", "-c", "--const
                         "--config-file"}
 # uv tool install options whose value names more packages to install (comma-separated): checked too (#62)
 _UV_TOOL_PACKAGE_FLAGS = {"-w", "--with", "--with-executables-from"}
+# short options whose attached value (`-wpkg`, `-Ppkg`) names a package
+_UV_TOOL_SHORT_PACKAGE_FLAGS = {"-w", "-P"}
 # uv add / pipx install flags that take a value (checked on top of the pip ones for those commands)
 _UV_PIPX_VALUE_FLAGS = {"--group", "--optional", "--extra", "--index", "--default-index", "--python", "-p",
                         "--package", "--project", "--directory", "--marker", "-m", "--tag", "--branch", "--rev",
@@ -346,7 +348,14 @@ def _uv_tool_tokens(tokens: list[str]) -> list[str]:
     so it is checked the same way as the spaced form `--opt value`."""
     out, i = [], 0
     while i < len(tokens):
-        flag, eq, val = tokens[i].partition("=")
+        tok = tokens[i]
+        if len(tok) > 2 and tok[0] == "-" and tok[1] != "-" and tok[2] != "=":
+            # a value attached to a short option: `-wpkg`, `-Ppkg` name packages; `-Ckey=value`, `-p3.12` do not
+            if tok[:2] in _UV_TOOL_SHORT_PACKAGE_FLAGS:
+                out += [v for v in tok[2:].split(",") if v]
+            i += 1
+            continue
+        flag, eq, val = tok.partition("=")
         if flag in _UV_TOOL_PACKAGE_FLAGS:
             value = val if eq else (tokens[i + 1] if i + 1 < len(tokens) else "")
             out += [v for v in value.split(",") if v]
@@ -357,6 +366,19 @@ def _uv_tool_tokens(tokens: list[str]) -> list[str]:
         else:
             out.append(tokens[i])
         i += 1
+    return out
+
+
+def _uv_tool_positionals(tokens: list[str]) -> list[str]:
+    """The positional arguments of a uv tool command (option values skipped)."""
+    out, skip = [], False
+    for tok in tokens:
+        if skip:
+            skip = False
+        elif tok in _UV_TOOL_VALUE_FLAGS or tok in _UV_TOOL_PACKAGE_FLAGS:
+            skip = True
+        elif not tok.startswith("-"):
+            out.append(tok)
     return out
 
 
@@ -402,6 +424,10 @@ _UNREAD_SOURCE_FLAGS = {"--requirement": "file", "--constraint": "file", "--edit
                         "--requirements": "file", "--constraints": "file", "--overrides": "file",
                         # uv tool install (#62)
                         "--with-requirements": "file", "--with-editable": "editable"}
+# uv tool install: -e/--editable are booleans (the local path is the positional argument), and the excludes and
+# build-constraints files are not read either (Qodo review of #63)
+_UV_TOOL_UNREAD_FLAGS = {k: v for k, v in _UNREAD_SOURCE_FLAGS.items() if k not in {"-e", "--editable", "-r"}} | {
+    "--excludes": "file", "-b": "file", "--build-constraints": "file"}
 # conda/mamba: -c is a channel, not a constraints file; --file names a package list that is not read
 _CONDA_UNREAD_FLAGS = {"--file": "conda-file", "-f": "conda-file"}
 
@@ -415,8 +441,10 @@ def unread_install_sources_with_kind(text: str) -> list[tuple[str, str]]:
     for line in _segments(text):
         for m in _PIP_CMD.finditer(line):
             conda = bool(re.search(r"\b(?:conda|mamba)\s+(?:install|add)\b", m.group(0), re.I))
-            flags = _CONDA_UNREAD_FLAGS if conda else _UNREAD_SOURCE_FLAGS
+            flags = _CONDA_UNREAD_FLAGS if conda else _UV_TOOL_UNREAD_FLAGS if m.group(3) else _UNREAD_SOURCE_FLAGS
             tokens = _split_args(m.group(1) or m.group(2) or m.group(3))
+            if m.group(3) and any(t in ("-e", "--editable") for t in tokens):
+                found += [(t, "editable") for t in _uv_tool_positionals(tokens) if requirement_name(t) is None]
             for i, tok in enumerate(tokens):
                 for flag, kind in flags.items():
                     if tok == flag:
