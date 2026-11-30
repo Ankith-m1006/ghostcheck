@@ -108,3 +108,10 @@ def test_unread_install_source_makes_it_unverified(command):
 def test_only_a_requirements_file_is_unverified_not_no_install():
     out = check_install("pip install -r requirements.txt", offline=True)
     assert out["verdict"] == "unverified" and out["checked"] == 0
+
+
+def test_uv_tool_install_is_checked_not_no_install_found():
+    # #62, criterion 3: `uv tool install` used to pass as "no-install-found" with exit 0
+    out = check_install("uv tool install requestss", offline=True)
+    assert out["verdict"] != "no-install-found" and out["exit_code"] != 0
+    assert out["checked"] == 1

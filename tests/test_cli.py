@@ -501,3 +501,12 @@ def test_conda_file_is_warned_even_if_passed_as_input(fake_network, tmp_path, ca
     monkeypatch.chdir(tmp_path)
     assert run(["specs.txt", "--cmd", "conda install --file ./specs.txt"], tmp_path) == 3
     assert "not read" in capsys.readouterr().out
+
+
+def test_uv_tool_install_offline_is_not_a_silent_pass(tmp_path, monkeypatch):
+    # #62, criterion 3: offline, an unknown package installed with `uv tool install` must not exit 0
+    def no_network():
+        raise AssertionError("offline mode must not create a network client")
+    monkeypatch.setattr(registry_mod, "_requests_fetcher", no_network)
+    assert run(["--offline", "--cmd", "uv tool install requestss"], tmp_path) != 0
+    assert run(["--offline", "--pip", "uv tool install requestss"], tmp_path) != 0
