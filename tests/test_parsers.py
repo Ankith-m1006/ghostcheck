@@ -594,3 +594,81 @@ def test_uv_pip_long_file_options_are_unread_sources(text, expected):
 def test_conda_file_value_is_not_a_package(cmd, want):
     # found by the install-source audit matrix (#53): `--file pk.txt` was looked up as a package named pk.txt
     assert [d.name for d in parse_pip_command(cmd)] == want
+
+
+# #62: `uv tool install` / `uv tool upgrade` install packages from PyPI (like `pipx install`), so they are checked.
+@pytest.mark.parametrize("cmd,expected", [
+    ("uv tool install requestss", ["requestss"]),
+    ("uv tool install 'ruff[x]>=0.5'", ["ruff"]),
+    ("uv tool install ruff==0.5.0", ["ruff"]),
+    ("uv tool install --force -U --lfs ghost-tool", ["ghost-tool"]),
+    ("uv tool install --no-binary ghost-tool", ["ghost-tool"]),       # a boolean in uv, a value flag in pip
+    ("uv --project app tool install ghost-tool", ["ghost-tool"]),     # uv global options before `tool`
+    ("uv tool upgrade ghost-tool", ["ghost-tool"]),
+    ("uv tool upgrade ruff ghost-tool>=1.0", ["ruff", "ghost-tool"]),
+    ("uv tool upgrade --all", []),
+    ("Install it: uv tool install ghost-tool && ghost-tool --help", ["ghost-tool"]),
+])
+def test_uv_tool_install_and_upgrade_packages_are_checked(cmd, expected):
+    assert names(parse_pip_command(cmd)) == expected
+
+
+# #62, criterion 2: every `<VALUE>` option in `uv tool install --help` / `uv tool upgrade --help` (uv 0.12) that
+# is not a package: its value is never looked up as one.
+@pytest.mark.parametrize("option", [
+    "-c cons.txt", "--constraints cons.txt", "--overrides over.txt", "--excludes excl.txt", "-b bcons.txt",
+    "--build-constraints bcons.txt", "--with-requirements reqs.txt", "--with-editable localpkg",
+    "-i myindex", "--index-url myindex", "--index myindex", "--default-index myindex",
+    "--extra-index-url myindex", "-f wheels", "--find-links wheels", "-p python3.12", "--python python3.12",
+    "--python-platform linux", "--torch-backend cpu", "--index-strategy first-index",
+    "--keyring-provider subprocess", "--upgrade-group dev", "--resolution lowest", "--prerelease allow",
+    "--fork-strategy fewest", "--exclude-newer 2024-01-01", "--link-mode copy", "-C key=val",
+    "--config-setting key=val", "--cache-dir cachedir", "--color never", "--allow-insecure-host example.org",
+    "--directory somedir", "--project somedir", "--config-file uvconf.toml",
+])
+def test_uv_tool_value_options_are_not_packages(option):
+    assert names(parse_pip_command(f"uv tool install {option} ghost-tool")) == ["ghost-tool"]
+    assert names(parse_pip_command(f"uv tool upgrade {option} ghost-tool")) == ["ghost-tool"]
+
+
+# #62, criterion 2: -w/--with and --with-executables-from name packages that are installed too.
+@pytest.mark.parametrize("cmd,expected", [
+    ("uv tool install -w ghost-plugin ruff", ["ghost-plugin", "ruff"]),
+    ("uv tool install --with ghost-plugin ruff", ["ghost-plugin", "ruff"]),
+    ("uv tool install --with=ghost-plugin ruff", ["ghost-plugin", "ruff"]),
+    ("uv tool install --with a-plugin,b-plugin ruff", ["a-plugin", "b-plugin", "ruff"]),
+    ("uv tool install --with-executables-from ghost-exec ruff", ["ghost-exec", "ruff"]),
+    ("uv tool install --with-executables-from=ghost-exec ruff", ["ghost-exec", "ruff"]),
+])
+def test_uv_tool_with_packages_are_checked(cmd, expected):
+    assert names(parse_pip_command(cmd)) == expected
+
+
+# #62: a requirements file given to uv tool install is installed but not read, so it is reported (fail closed)
+@pytest.mark.parametrize("text,expected", [
+    ("uv tool install --with-requirements reqs.txt ruff", [("reqs.txt", "file")]),
+    ("uv tool install -c cons.txt ruff", [("cons.txt", "file")]),
+])
+def test_uv_tool_requirement_files_are_unread_sources(text, expected):
+    assert unread_install_sources_with_kind(text) == expected
+
+
+# #62, criterion 4: uv tool subcommands that install nothing yield no dependencies.
+@pytest.mark.parametrize("cmd", ["uv tool list", "uv tool uninstall ruff", "uv tool dir", "uv tool dir --bin"])
+def test_uv_tool_non_install_subcommands_yield_nothing(cmd):
+    assert parse_pip_command(cmd) == []
+
+
+# Qodo local review of the #62 fix: uv global options that take a value may come before `tool`, and a
+# package-valued option in `--opt=PKG` form still names a package that must be checked.
+@pytest.mark.parametrize("cmd,expected", [
+    ("uv --color never tool install ghost-tool", ["ghost-tool"]),
+    ("uv --allow-insecure-host example.org -q tool upgrade ghost-tool", ["ghost-tool"]),
+    ("uv -q --offline tool install ghost-tool", ["ghost-tool"]),
+    ("uv tool install --upgrade-package=ghost-plugin ruff", ["ghost-plugin", "ruff"]),
+    ("uv tool install --reinstall-package=ghost-plugin ruff", ["ghost-plugin", "ruff"]),
+    ("uv tool install --exclude-newer-package=ghost-plugin=2024-01-01 ruff", ["ghost-plugin", "ruff"]),
+    ("uv tool install --python=python3.12 --color=never ruff", ["ruff"]),
+])
+def test_uv_tool_review_cases(cmd, expected):
+    assert names(parse_pip_command(cmd)) == expected

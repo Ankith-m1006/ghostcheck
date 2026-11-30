@@ -93,9 +93,24 @@ def parse_package_json(text: str, source: str = "package.json") -> list[Dependen
 _PIP_CMD = re.compile(
     r"(?:^|[\s;&|`(])(?:sudo\s+)?(?:(?:python[0-9.]*|py)\s+-m\s+)?(?:pip[0-9.]*|uv\s+pip|poetry|pipenv|conda|mamba)\s+(?:install|add)\s+(.+)"
     # uv add (global options such as --project DIR may come first) and pipx install
-    r"|(?:^|[\s;&|`(])(?:uv(?:\s+(?:--(?:project|directory|python|cache-dir|config-file)(?:=\S+|\s+\S+)|-[a-z]+|--[a-z][\w-]*))*\s+add|pipx\s+install)\s+(.+)",
+    r"|(?:^|[\s;&|`(])(?:uv(?:\s+(?:--(?:project|directory|python|cache-dir|config-file)(?:=\S+|\s+\S+)|-[a-z]+|--[a-z][\w-]*))*\s+add|pipx\s+install)\s+(.+)"
+    # uv tool install / uv tool upgrade: install a package from PyPI into its own environment, like pipx install (#62)
+    # Any uv global option may come first; each may take one word as its value (`uv --color never tool install x`).
+    r"|(?:^|[\s;&|`(])uv(?:\s+-\S+(?:\s+(?!-|tool\s+(?:install|upgrade)\b)\S+)?)*\s+tool\s+(?:install|upgrade)\s+(.+)",
     re.I,
 )
+# uv tool install / upgrade options that take a value which is never a package (`uv tool install --help`, uv 0.12).
+# Package-valued options (-P/--upgrade-package, --reinstall-package, ...-package PKG) are left out so their value is
+# still checked, as for uv pip (#55). -e/--editable and --no-binary are booleans here, unlike pip.
+_UV_TOOL_VALUE_FLAGS = {"--with-requirements", "--with-editable", "-c", "--constraints", "--overrides", "--excludes",
+                        "-b", "--build-constraints", "--python-platform", "--torch-backend", "--index",
+                        "--default-index", "-i", "--index-url", "--extra-index-url", "-f", "--find-links",
+                        "--index-strategy", "--keyring-provider", "--upgrade-group", "--resolution", "--prerelease",
+                        "--fork-strategy", "--exclude-newer", "--link-mode", "-C", "--config-setting", "--cache-dir",
+                        "-p", "--python", "--color", "--allow-insecure-host", "--directory", "--project",
+                        "--config-file"}
+# uv tool install options whose value names more packages to install (comma-separated): checked too (#62)
+_UV_TOOL_PACKAGE_FLAGS = {"-w", "--with", "--with-executables-from"}
 # uv add / pipx install flags that take a value (checked on top of the pip ones for those commands)
 _UV_PIPX_VALUE_FLAGS = {"--group", "--optional", "--extra", "--index", "--default-index", "--python", "-p",
                         "--package", "--project", "--directory", "--marker", "-m", "--tag", "--branch", "--rev",
@@ -325,13 +340,36 @@ def _split_line(line: str, quotes: bool) -> list[str] | None:
     return out
 
 
+def _uv_tool_tokens(tokens: list[str]) -> list[str]:
+    """Replace `--with a,b` / `--with=a` / `--with-executables-from x` by the packages they name, so each is checked.
+    Any other `--opt=value` whose option is not a known non-package one (`--upgrade-package=x`) becomes its value,
+    so it is checked the same way as the spaced form `--opt value`."""
+    out, i = [], 0
+    while i < len(tokens):
+        flag, eq, val = tokens[i].partition("=")
+        if flag in _UV_TOOL_PACKAGE_FLAGS:
+            value = val if eq else (tokens[i + 1] if i + 1 < len(tokens) else "")
+            out += [v for v in value.split(",") if v]
+            i += 1 if eq else 2
+            continue
+        if flag.startswith("-") and eq and flag not in _UV_TOOL_VALUE_FLAGS:
+            out.append(val)
+        else:
+            out.append(tokens[i])
+        i += 1
+    return out
+
+
 def parse_pip_command(text: str, source: str = "pip command") -> list[Dependency]:
     """All package names in every `pip install ...` line of `text`."""
     deps: list[Dependency] = []
     for line in _segments(text):
         for m in _PIP_CMD.finditer(line):
-            tokens = _split_args(m.group(1) or m.group(2))
+            tokens = _split_args(m.group(1) or m.group(2) or m.group(3))
             value_flags = _PIP_VALUE_FLAGS | (_UV_PIPX_VALUE_FLAGS if m.group(2) else set())
+            if m.group(3):
+                value_flags = _UV_TOOL_VALUE_FLAGS
+                tokens = _uv_tool_tokens(tokens)
             if re.search(r"\buv\s+pip\s+install\b", m.group(0), re.I):
                 value_flags = value_flags | _UV_PIP_VALUE_FLAGS
             if re.search(r"\b(?:conda|mamba)\s+(?:install|add)\b", m.group(0), re.I):
@@ -361,7 +399,9 @@ def parse_pip_command(text: str, source: str = "pip command") -> list[Dependency
 _UNREAD_SOURCE_FLAGS = {"--requirement": "file", "--constraint": "file", "--editable": "editable",
                         "-r": "file", "-c": "file", "-e": "editable",
                         # uv pip spellings (#55)
-                        "--requirements": "file", "--constraints": "file", "--overrides": "file"}
+                        "--requirements": "file", "--constraints": "file", "--overrides": "file",
+                        # uv tool install (#62)
+                        "--with-requirements": "file", "--with-editable": "editable"}
 # conda/mamba: -c is a channel, not a constraints file; --file names a package list that is not read
 _CONDA_UNREAD_FLAGS = {"--file": "conda-file", "-f": "conda-file"}
 
@@ -376,7 +416,7 @@ def unread_install_sources_with_kind(text: str) -> list[tuple[str, str]]:
         for m in _PIP_CMD.finditer(line):
             conda = bool(re.search(r"\b(?:conda|mamba)\s+(?:install|add)\b", m.group(0), re.I))
             flags = _CONDA_UNREAD_FLAGS if conda else _UNREAD_SOURCE_FLAGS
-            tokens = _split_args(m.group(1) or m.group(2))
+            tokens = _split_args(m.group(1) or m.group(2) or m.group(3))
             for i, tok in enumerate(tokens):
                 for flag, kind in flags.items():
                     if tok == flag:
