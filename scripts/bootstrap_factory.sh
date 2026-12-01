@@ -18,7 +18,7 @@ fi
 [ -n "$PY" ] || fail "no python 3.10+ on PATH (set PYTHON=/path/to/python)"
 "$PY" --version
 
-say "2. Virtual env + install (pinned, AGENTS.md rule 6)"
+say "2. Virtual env + install (project dependencies pinned, AGENTS.md rule 6; pip itself is upgraded to the latest)"
 [ -d .venv ] || "$PY" -m venv .venv
 if [ -x .venv/bin/python ]; then VPY=.venv/bin/python; else VPY=.venv/Scripts/python.exe; fi
 "$VPY" -m pip install -q --upgrade pip

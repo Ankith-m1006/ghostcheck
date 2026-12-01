@@ -12,7 +12,12 @@ How a ticket becomes a merged change in this repo without a person writing code.
 
 ## Each scheduled run (every 30 minutes, 08:00 to 23:00 IST)
 
-**0. Lock.** If any open issue carries `agent-working` and it was set less than 2 hours ago, exit: another run owns the work. An older `agent-working` is a crashed run: remove it and continue.
+**0. Lock.** If any open issue carries `agent-working` and it was set less than 2 hours ago, exit: another run owns the work. An older `agent-working` is a crashed run: remove it and continue. When it was set:
+
+```bash
+gh api repos/{owner}/{repo}/issues/<n>/events --paginate \
+  --jq '[.[] | select(.event == "labeled" and .label.name == "agent-working")] | last | .created_at'
+```
 
 **1. Finish open work first (re-entry).** List open PRs whose branch starts with `ticket-`:
 
@@ -44,7 +49,7 @@ Skip any issue that already has an open `ticket-<n>-*` PR (from step 1's list). 
 
 **8. Stop for help:** remove `ready-for-agent` and `agent-working`, add `needs-human`, and comment on the issue what was tried and what blocks it. No guessing.
 
-**9. Merge** only when Qodo's latest review passes the quality gate (no open High/Medium on the head commit; Lows listed for the owner), **every required check passed on that same head commit** (`gh pr checks <n>`: the `tests` workflow on each Python version, and GitGuardian; a local `pytest` run does not count), and the merge is done by the repo owner or by someone the owner has named for that PR (recorded in the PR conversation). Branch protection on `main` should require the `tests` checks to pass, so a red CI run cannot be merged even by mistake (a repository setting the owner turns on; until then this step is enforced by the agent reading `gh pr checks`).
+**9. Merge (the owner's step, never the scheduled agent's)** only when Qodo's latest review passes the quality gate (no open High/Medium on the head commit; Lows listed for the owner), **every required check passed on that same head commit** (`gh pr checks <n>`: the `tests` workflow on each Python version, and GitGuardian; a local `pytest` run does not count), and the merge is done by the repo owner or by someone the owner has named for that PR (recorded in the PR conversation). Branch protection on `main` should require the `tests` checks to pass, so a red CI run cannot be merged even by mistake (a repository setting the owner turns on; until then this step is enforced by the agent reading `gh pr checks`).
 
 ## What the agent may not do in a ticket PR
 
