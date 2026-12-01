@@ -84,6 +84,8 @@ gh api -X PUT "repos/$OWNER/ghostcheck/branches/main/protection" \
 
 Until it is on, the agent enforces the same rule by reading `gh pr checks`.
 
+Why no required approving review (`required_pull_request_reviews=null`): the factory's PRs are opened from the owner's own account, and GitHub never lets a PR's author approve it, so a required approval would block every merge in a one-person repo. The human gate is FACTORY.md step 9 (the owner merges, or names an agent for that one PR) plus the guarded-path rule in FACTORY-DIAGRAM.md (6b). With a second maintainer, add `-F "required_pull_request_reviews[required_approving_review_count]=1"` instead.
+
 ## 8. Start the factory (the loop)
 
 The loop is `FACTORY.md`. Any scheduler that can start your coding agent in the repo folder works (we run it every 30 minutes, 08:00-23:00 IST). Each run gets this prompt and nothing else:
