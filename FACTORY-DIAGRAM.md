@@ -30,7 +30,7 @@ flowchart TD
     G5 -- no --> FIX
     G4 -- clean --> WF{"Qodo workflow (Day 14)<br/>'ghostcheck gate': no findings<br/>at Medium or higher, all categories"}
     WF --> GU{"Approval guard: does the PR touch<br/>ghostcheck/rules.py or<br/>ghostcheck/mcp_server.py?"}
-    GU -- "yes: verdict logic" --> HR["No label by design:<br/>owner reviews the diff<br/>and approves on GitHub"] --> OM{"Owner-only merge<br/>(the named agent may not merge;<br/>needs Gate 5 green too)"}
+    GU -- "yes: verdict logic" --> HR["No label by design:<br/>owner reviews the diff;<br/>only the owner merges"] --> OM{"Owner-only merge<br/>(the named agent may not merge;<br/>needs Gate 5 green too)"}
     G5 -- pass --> OM
     OM -- merge --> MAIN
     OM -- "changes needed" --> FIX
@@ -54,7 +54,7 @@ The "Qodo approved" label only means the PR met the workflow criteria. It does n
 | 5 Required checks | CI runs `pytest` on the PR (Python 3.10 and 3.12); GitGuardian passes; all on the head commit | `gh pr checks <n>` | Fix round (FACTORY.md steps 1, 7) | Automatic; merge blocked until green (FACTORY.md step 9) |
 | 6 Merge | Gates 4 and 5 pass on the same head commit; the owner accepts the listed Lows | PR page | Back to a fix round | Owner, or an agent the owner named for this PR in the PR conversation; never the scheduled factory run (FACTORY.md step 9) |
 | 6a Approval workflow (Day 14) | Qodo workflow "ghostcheck gate: label PRs with no Medium+ findings" (repo scope: ghostcheck): no findings at Medium or higher, every category and finding type; action: add the "Qodo approved" label, never auto-approve | Label on the PR, PR Triage activity | Unguarded PR with no label: back to Gate 4 (guarded PRs never get the label, see 6b) | Qodo adds the label; merge stays Gate 6 |
-| 6b Approval guard | Any PR that changes `ghostcheck/rules.py` (findings and the CLI exit code) or `ghostcheck/mcp_server.py` (the MCP verdict) gets no label and goes to a person, even with zero findings | Workspace guard "Ankith-m1006/ghostcheck: only these paths" with both files | Owner reviews and approves on GitHub; Gates 4 and 5 still apply | Owner only: the named agent never merges a guarded PR |
+| 6b Approval guard | Any PR that changes `ghostcheck/rules.py` (findings and the CLI exit code) or `ghostcheck/mcp_server.py` (the MCP verdict) gets no label and goes to a person, even with zero findings | Workspace guard "Ankith-m1006/ghostcheck: only these paths" with both files | Owner reviews the diff and merges it personally (the owner's own merge is the approval: GitHub does not let a PR's author approve it, SETUP.md step 7); Gates 4 and 5 still apply | Owner only: the named agent never merges a guarded PR |
 
 ## Checked against a real ticket: #21
 
@@ -76,6 +76,6 @@ Ticket [#21](https://github.com/Ankith-m1006/ghostcheck/issues/21): install comm
 **Gaps found:**
 
 1. **No CI test check (Gate 5).** Tests only ran inside the agent's loop. Improvement: a `pytest` workflow on every PR (this change).
-2. **No branch protection on `main`.** The merge rule is written down but not enforced. Planned: require the CI check and an approving review on `main`. That is a repository setting, so the owner turns it on.
+2. **No branch protection on `main`.** The merge rule is written down but not enforced. Planned: require the CI checks on `main` (SETUP.md step 7). A required approving review is left out on purpose: the PRs come from the owner's account and GitHub does not let an author approve their own PR. That is a repository setting, so the owner turns it on.
 3. **A rule change rode inside a ticket PR.** #23 also rewrote AGENTS.md rule 5, while FACTORY.md says rule files change only in their own owner-requested PR. Next time, the rule change gets a separate PR.
 4. **Qodo Wisdom investigation (before building) is not wired in yet.** The agent reads the code itself. Planned.
